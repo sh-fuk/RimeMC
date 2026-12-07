@@ -9,6 +9,19 @@ import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.block.BlockFace;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerToggleSneakEvent;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.PluginCommand;
@@ -51,6 +64,23 @@ public final class Bridge {
     public static native int maxPlayers();
     public static native String motd();
     public static native String dispatchConsole(String line);
+    public static native void setWanted(String[] eventNames);
+    public static native String[] inventory(String name);
+    public static native boolean setSlot(String name, int slot, String material, int count);
+    public static native int heldSlot(String name);
+    public static native int entityIdOf(String name);
+    public static native void setHealth(String name, double health);
+    public static native int food(String name);
+    public static native void setFood(String name, int food);
+    public static native double[] xp(String name);
+    public static native String[] entities();
+    public static native String[] entityInfo(int eid);
+    public static native double entityHealth(int eid);
+    public static native void setEntityHealth(int eid, double health);
+    public static native int spawnEntity(String type, double x, double y, double z);
+    public static native boolean removeEntity(int eid);
+    public static native void dropItem(double x, double y, double z, String material, int count, boolean naturally);
+    public static native int highestBlockY(int x, int z);
 
     // ---------------------------------------------------------------- state
     static final List<JavaPlugin> plugins = new ArrayList<>();
@@ -81,10 +111,51 @@ public final class Bridge {
                 handlers.sort(Comparator.comparingInt(h -> h.priority.getSlot()));
             }
         }
+        pushWanted();
     }
 
     public static void unregister(Plugin p) {
         synchronized (handlers) { handlers.removeIf(h -> h.plugin == p); }
+        pushWanted();
+    }
+
+    /** Tells the server which event classes have listeners (with their subclasses' names). */
+    private static void pushWanted() {
+        Set<String> names = new TreeSet<>();
+        synchronized (handlers) {
+            for (Handler h : handlers) {
+                Class<?> t = h.method.getParameterTypes()[0];
+                for (String n : FIRED) {
+                    try { if (t.isAssignableFrom(Class.forName(n))) names.add(n.substring(n.lastIndexOf('.') + 1)); }
+                    catch (ClassNotFoundException ignored) {}
+                }
+            }
+        }
+        try { setWanted(names.toArray(new String[0])); } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    private static final String[] FIRED = {
+        "org.bukkit.event.player.PlayerMoveEvent", "org.bukkit.event.player.PlayerInteractEvent", "org.bukkit.event.player.PlayerRespawnEvent",
+        "org.bukkit.event.player.PlayerDropItemEvent", "org.bukkit.event.player.PlayerToggleSneakEvent", "org.bukkit.event.entity.EntityDamageEvent",
+        "org.bukkit.event.entity.EntityDamageByEntityEvent", "org.bukkit.event.entity.EntityDeathEvent", "org.bukkit.event.entity.PlayerDeathEvent",
+    };
+
+    private static final Set<String> sneaking = Collections.synchronizedSet(new HashSet<>());
+    public static boolean isSneaking(String name) { return sneaking.contains(name.toLowerCase(Locale.ROOT)); }
+
+    static String json(String text) {
+        StringBuilder b = new StringBuilder("{\"text\":\"");
+        for (char ch : text.toCharArray()) {
+            if (ch == '"' || ch == '\\') b.append('\\');
+            if (ch < 0x20) b.append(String.format("\\u%04x", (int) ch)); else b.append(ch);
+        }
+        return b.append("\"}").toString();
+    }
+
+    private static org.bukkit.entity.Entity entity(int eid) {
+        if (eid < 0) return null;
+        for (String n : players()) if (entityIdOf(n) == eid) return player(n);
+        return RimeEntity.of(eid);
     }
 
     public static void callEvent(Event e) {
@@ -224,6 +295,80 @@ public final class Bridge {
         BlockPlaceEvent e = new BlockPlaceEvent(b, p, org.bukkit.Material.matchMaterial(material));
         callEvent(e);
         return e.isCancelled();
+    }
+
+    public static boolean move(String name, double fx, double fy, double fz, double fyaw, double fpitch, double tx, double ty, double tz, double tyaw, double tpitch) {
+        Player p = player(name);
+        if (p == null) return false;
+        Location from = new Location(p.getWorld(), fx, fy, fz, (float) fyaw, (float) fpitch);
+        Location to = new Location(p.getWorld(), tx, ty, tz, (float) tyaw, (float) tpitch);
+        Location orig = to.clone();
+        PlayerMoveEvent e = new PlayerMoveEvent(p, from, to);
+        callEvent(e);
+        if (e.isCancelled()) return true;
+        Location t = e.getTo();
+        if (t != null && (t.getX() != orig.getX() || t.getY() != orig.getY() || t.getZ() != orig.getZ())) p.teleport(t);
+        return false;
+    }
+
+    public static boolean interact(String name, int action, boolean hasBlock, int x, int y, int z, int face) {
+        Player p = player(name);
+        if (p == null) return false;
+        Block b = hasBlock ? p.getWorld().getBlockAt(x, y, z) : null;
+        PlayerInteractEvent e = new PlayerInteractEvent(p, Action.values()[action], p.getInventory().getItemInMainHand(), b, hasBlock ? BlockFace.fromIndex(face) : null);
+        callEvent(e);
+        return e.isCancelled();
+    }
+
+    public static String death(String name, String message) {
+        Player p = player(name);
+        if (p == null) return message;
+        List<ItemStack> drops = new ArrayList<>();
+        for (ItemStack s : p.getInventory().getContents()) if (s != null) drops.add(s);
+        PlayerDeathEvent e = new PlayerDeathEvent(p, drops, 0, message);
+        callEvent(e);
+        return e.getDeathMessage();
+    }
+
+    public static double[] respawn(String name, double x, double y, double z) {
+        Player p = player(name);
+        if (p == null) return null;
+        PlayerRespawnEvent e = new PlayerRespawnEvent(p, new Location(p.getWorld(), x, y, z));
+        callEvent(e);
+        Location l = e.getRespawnLocation();
+        return new double[] { l.getX(), l.getY(), l.getZ() };
+    }
+
+    public static double damage(int victim, String victimName, int damager, String cause, double amount) {
+        org.bukkit.entity.Entity v = victimName.isEmpty() ? RimeEntity.of(victim) : player(victimName);
+        if (v == null) return amount;
+        org.bukkit.entity.Entity d = entity(damager);
+        EntityDamageEvent.DamageCause c;
+        try { c = EntityDamageEvent.DamageCause.valueOf(cause); } catch (IllegalArgumentException ex) { c = EntityDamageEvent.DamageCause.CUSTOM; }
+        EntityDamageEvent e = d != null ? new EntityDamageByEntityEvent(d, v, c, amount) : new EntityDamageEvent(v, c, amount);
+        callEvent(e);
+        return e.isCancelled() ? -1 : Math.max(0, e.getDamage());
+    }
+
+    public static boolean drop(String name, String material, int count) {
+        Player p = player(name);
+        org.bukkit.Material m = org.bukkit.Material.matchMaterial(material);
+        if (p == null || m == null) return false;
+        PlayerDropItemEvent e = new PlayerDropItemEvent(p, RimeEntity.item(new ItemStack(m, count), p.getLocation()));
+        callEvent(e);
+        return e.isCancelled();
+    }
+
+    public static void entityDeath(int eid, String type, String killer) {
+        RimeEntity v = new RimeEntity(eid, org.bukkit.entity.EntityType.fromName(type), new UUID(0, eid));
+        callEvent(new EntityDeathEvent(v, new ArrayList<>()));
+    }
+
+    public static void sneak(String name, boolean on) {
+        Player p = player(name);
+        if (p == null) return;
+        if (on) sneaking.add(name.toLowerCase(Locale.ROOT)); else sneaking.remove(name.toLowerCase(Locale.ROOT));
+        callEvent(new PlayerToggleSneakEvent(p, on));
     }
 
     public static PluginCommand pluginCommand(String name) { return name == null ? null : commands.get(name.toLowerCase(Locale.ROOT)); }

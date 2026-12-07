@@ -24,6 +24,10 @@ use crate::game::Request;
 use crate::ops::CommandSender;
 use crate::ServerState;
 
+#[path = "plugins_ext.rs"]
+mod ext;
+pub use ext::{damage_cause, entity_damage, entity_death, player_death, player_drop, player_interact, player_move, player_respawn, player_sneak, wants};
+
 const API_JAR: &[u8] = include_bytes!("../assets/bukkit/rime-bukkit-api.jar");
 const BRIDGE: &str = "dev/rime/bukkit/Bridge";
 
@@ -292,6 +296,9 @@ fn natives() -> Vec<NativeMethod> {
         m("motd", &format!("(){S}"), n_motd as *mut _),
         m("dispatchConsole", &format!("({S}){S}"), n_dispatch_console as *mut _),
     ]
+    .into_iter()
+    .chain(ext::natives())
+    .collect()
 }
 
 fn rs(env: &mut JNIEnv, s: &JString) -> String {

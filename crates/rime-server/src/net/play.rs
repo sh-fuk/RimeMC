@@ -1040,6 +1040,16 @@ impl Session {
         };
         let me_name = serde_json::json!({"text": self.me.name});
         let msg_json = self.game.death_message(&src, me_name, credit);
+        let msg_json = if crate::plugins::wants(&["PlayerDeathEvent"]) {
+            let plain = crate::nbt::Tag::from_json(&msg_json).plain_text();
+            match crate::plugins::player_death(&self.me.name, &plain) {
+                Some(m) if m == plain => msg_json,
+                Some(m) => serde_json::json!({ "text": m }),
+                None => serde_json::json!({ "text": "" }),
+            }
+        } else {
+            msg_json
+        };
         let msg_nbt = crate::nbt::Tag::from_json(&msg_json).to_network_bytes();
         {
             let mut v = self.me.vit.lock();
@@ -1064,7 +1074,7 @@ impl Session {
         b.i32(self.me.eid).u8(3);
         let pkt = self.game.encode("entity_event", &b);
         self.to_viewers(pkt, false);
-        if crate::game::rules::on("show_death_messages") {
+        if crate::game::rules::on("show_death_messages") && msg_json != serde_json::json!({ "text": "" }) {
             let mut chat = msg_nbt.clone();
             chat.bool(false);
             self.st.broadcast_all(self.game.encode("system_chat", &chat));
@@ -1376,6 +1386,9 @@ impl Session {
                 }
             }
         }
+        if crate::plugins::wants(&["PlayerRespawnEvent"]) {
+            dest.1 = crate::plugins::player_respawn(&self.me.name, dest.1);
+        }
         if self.game.dim != dest.0 {
             self.switch_level(dest.0);
         }
@@ -1620,6 +1633,11 @@ impl Session {
             let _inside = r.bool()?;
             let _border = r.bool()?;
             let seq = r.varint()?;
+            if crate::plugins::wants(&["PlayerInteractEvent"]) && crate::plugins::player_interact(&self.me.name, 0, Some([pos.0, pos.1, pos.2]), face) {
+                self.ack(seq);
+                self.game.send_inventory(&self.me);
+                return Ok(Flow::Continue);
+            }
             return Ok(self.on_place(hand, pos, face, cursor, seq));
         } else if pid == sb("sign_update") {
             let pos = r.pos()?;
@@ -1673,6 +1691,10 @@ impl Session {
             let seq = r.varint()?;
             let (yaw, pitch) = (r.f32()?, r.f32()?);
             self.ack(seq);
+            if crate::plugins::wants(&["PlayerInteractEvent"]) && crate::plugins::player_interact(&self.me.name, 1, None, 0) {
+                self.game.send_inventory(&self.me);
+                return Ok(Flow::Continue);
+            }
             if yaw.is_finite() && pitch.is_finite() {
                 self.use_item(hand, yaw, pitch);
             }
@@ -1687,7 +1709,11 @@ impl Session {
             self.game.send_inventory(&self.me);
         } else if pid == sb("player_input") {
             let flags = r.u8()?;
+            let was = self.sneaking;
             self.sneaking = flags & 0x20 != 0;
+            if was != self.sneaking && crate::plugins::wants(&["PlayerToggleSneakEvent"]) {
+                crate::plugins::player_sneak(&self.me.name, self.sneaking);
+            }
             self.me.input.store(flags, Ordering::Relaxed);
             // ServerPlayer: shift gets off whatever the player rides
             if self.sneaking && self.game.vehicle_of(self.me.eid).is_some() {
@@ -1849,6 +1875,17 @@ impl Session {
 
     /// Fall damage and food exhaustion of one accepted move.
     fn after_move(&mut self, from: [f64; 3], to: [f64; 3], on_ground: bool, ctx: &MoveContext) {
+        if from != to && crate::plugins::wants(&["PlayerMoveEvent"]) {
+            let (yaw, pitch) = {
+                let pose = self.me.pose.lock();
+                (pose.yaw, pose.pitch)
+            };
+            let r = [yaw as f64, pitch as f64];
+            if crate::plugins::player_move(&self.me.name, [from[0], from[1], from[2], r[0], r[1]], [to[0], to[1], to[2], r[0], r[1]]) {
+                self.me.requests.lock().push(crate::game::Request::Teleport(from, yaw, pitch));
+                return;
+            }
+        }
         let dy = to[1] - self.last_y;
         self.last_y = to[1];
         let gm = self.gamemode();
@@ -2154,11 +2191,25 @@ impl Session {
 
     fn on_dig(&mut self, status: i32, pos: (i32, i32, i32), seq: i32) -> Flow {
         let gm = self.gamemode();
+        if status == 0 && crate::plugins::wants(&["PlayerInteractEvent"]) && crate::plugins::player_interact(&self.me.name, 2, Some([pos.0, pos.1, pos.2]), 1) {
+            self.ack(seq);
+            return Flow::Continue;
+        }
         match status {
             3 | 4 => {
                 // drop the held stack (3) or one item (4)
                 self.ack(seq);
                 let held = 36 + self.me.held.load(Ordering::Relaxed) as usize;
+                if crate::plugins::wants(&["PlayerDropItemEvent"]) {
+                    let s = self.me.inv.lock().slots[held];
+                    if let Some(s) = s {
+                        let n = if status == 3 { s.count } else { 1 };
+                        if crate::plugins::player_drop(&self.me.name, Items::get().name(s.item), n as i32) {
+                            self.game.send_inventory(&self.me);
+                            return Flow::Continue;
+                        }
+                    }
+                }
                 let taken = {
                     let mut inv = self.me.inv.lock();
                     inv.held(held as i16 - 36).map(|s| {

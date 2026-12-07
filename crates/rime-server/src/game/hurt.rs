@@ -192,6 +192,7 @@ impl Game {
         if !on("pvp") && src.causing.as_ref().is_some_and(|c| c.player && c.eid != p.eid) {
             return false;
         }
+        let Some(amount) = plugin_damage(p.eid, Some(&p.name), src, amount) else { return false };
         let before = p.vit.lock().living.health;
         let hit = self.with_player(p, |l, eq, body| l.hurt(eq, body, src, amount, &mut rand::thread_rng()));
         if hit {
@@ -219,6 +220,7 @@ impl Game {
             // anything but a direct hit lands on the body part
             return self.hurt_dragon(eid, 3, src, amount);
         }
+        let Some(amount) = plugin_damage(eid, None, src, amount) else { return false };
         let before = self.with_mob(eid, |l, _, _| l.health).unwrap_or(0.0);
         let hit = self.with_mob(eid, |l, eq, body| l.hurt(eq, body, src, amount, &mut rand::thread_rng())).unwrap_or(false);
         if hit {
@@ -1081,4 +1083,13 @@ impl Game {
     pub fn strike_lightning(&self, pos: [f64; 3], cause: Option<i32>) {
         self.lightning_at(pos, cause);
     }
+}
+
+/// EntityDamageEvent for plugins: the damage to deal, or None when cancelled.
+fn plugin_damage(eid: i32, name: Option<&str>, src: &DamageSource, amount: f32) -> Option<f32> {
+    if !crate::plugins::wants(&["EntityDamageEvent", "EntityDamageByEntityEvent"]) {
+        return Some(amount);
+    }
+    let by = src.causing.as_ref().map(|c| c.eid);
+    crate::plugins::entity_damage(eid, name, by, crate::plugins::damage_cause(src.ty, src.projectile, by.is_some()), amount)
 }

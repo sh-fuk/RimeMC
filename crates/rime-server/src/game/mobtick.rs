@@ -1284,6 +1284,12 @@ impl Game {
 
     /// Death of a mob: loot, equipment, experience, slime splits.
     pub(super) fn mob_died(&self, eid: i32, src: &DamageSource) {
+        if crate::plugins::wants(&["EntityDeathEvent"]) {
+            if let Some(e) = self.entity_snap(eid) {
+                let killer = src.causing.as_ref().filter(|c| c.player).and_then(|c| self.players().into_iter().find(|p| p.eid == c.eid)).map(|p| p.name.clone());
+                crate::plugins::entity_death(eid, &e.ty, killer.as_deref());
+            }
+        }
         let victim_view = self.view(eid);
         let villager = matches!(self.entities.lock().get(&eid).map(|e| &e.kind), Some(EKind::Mob(m)) if m.ty.is("villager"));
         if villager {

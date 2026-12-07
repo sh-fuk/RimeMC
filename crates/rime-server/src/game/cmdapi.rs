@@ -55,6 +55,35 @@ impl Game {
         self.entities.lock().get(&eid).map(|e| e.snap())
     }
 
+    /// The stack of an item entity (for the Bedrock bridge).
+    pub fn item_entity_stack(&self, eid: i32) -> Option<crate::data::Stack> {
+        match &self.entities.lock().get(&eid)?.kind {
+            EKind::Item { stack, .. } => Some(*stack),
+            _ => None,
+        }
+    }
+
+    /// Equipment of a mob or player: main hand, off hand, feet, legs, chest, head.
+    pub fn gear_of(&self, eid: i32) -> Option<[Option<crate::data::Stack>; 6]> {
+        if let Some(p) = self.players().into_iter().find(|p| p.eid == eid) {
+            let held = p.held.load(std::sync::atomic::Ordering::Relaxed) as i16;
+            let inv = p.inv.lock();
+            return Some([inv.held(held), inv.slots[45], inv.slots[8], inv.slots[7], inv.slots[6], inv.slots[5]]);
+        }
+        match &self.entities.lock().get(&eid)?.kind {
+            EKind::Mob(m) => Some([m.eq[0], m.eq[1], m.eq[2], m.eq[3], m.eq[4], m.eq[5]]),
+            _ => None,
+        }
+    }
+
+    /// The block state carried by a falling block entity.
+    pub fn falling_state(&self, eid: i32) -> Option<crate::registry::BlockState> {
+        match &self.entities.lock().get(&eid)?.kind {
+            EKind::Falling { state } => Some(*state),
+            _ => None,
+        }
+    }
+
     /// Removes an entity without dropping anything (`discard`).
     pub fn discard(&self, eid: i32) -> bool {
         let Some(e) = self.entities.lock().remove(&eid) else { return false };

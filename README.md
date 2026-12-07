@@ -133,7 +133,9 @@ Minecraft Java Edition **26.1** で `localhost:25565` に接続します。オ�
 `[bedrock]` で有効化（デフォルト `0.0.0.0:19132`）。統合版プレイヤーはサーバー内部で Java プレイヤーとして参加し（Geyser と同じ方式を本体に内蔵）、名前には `username_prefix`（デフォルト `.`）が付きます。
 
 - 動作確認済み（bedrock-protocol クライアントでの自動テスト）: 接続・暗号化・ワールド表示（400 チャンク以上）・移動・チャット・コマンド・ブロックの設置/破壊・Java プレイヤーとモブの表示と移動・体力・時間・リスポーン。
-- **未対応**: インベントリ/チェスト/かまどの画面、落ちているアイテム・エンティティのメタデータ（燃焼など）、音、統合版プレイヤーのスキンの Java 側への表示（デフォルトスキン）、天候。
+- インベントリ（防具・オフハンド含む）、カーソル操作・捨てる、チェスト（ラージチェスト連結）・樽・シュルカーボックス・ホッパー・かまど系・醸造台の画面、2x2/3x3 クラフト（Java 側のグリッドに一致するレシピを都度送信）。操作は Java の `container_click` に変換して適用。
+- 落ちているアイテムと拾う演出、全モブ種の表示（名前の対応表）、装備、燃焼・しゃがみ等のフラグ、被ダメージ・死亡アニメーション、腕振り、落下ブロック、音（主要なものを対応表で変換）、ブロック破壊パーティクル、雨・雷雨。
+- **未対応**: エンチャント台・金床などの作業台系画面（開くとメッセージを出して閉じる）、クリエイティブインベントリ、レシピブックの中身、統合版プレイヤーのスキンの Java 側への表示（デフォルトスキン）、別ディメンション／ノード移動、システムメッセージの翻訳キー（生のキーで表示）。
 - 本物の統合版クライアント（Xbox ログイン）での接続は未確認です。
 
 ## Bukkit プラグイン
@@ -145,11 +147,14 @@ Minecraft Java Edition **26.1** で `localhost:25565` に接続します。オ�
 - `JavaPlugin`（onLoad/onEnable/onDisable、`getConfig`/`saveDefaultConfig`/`saveConfig`、`getResource`、`getCommand().setExecutor`）、`plugin.yml`（commands・aliases・usage・permission・permissions の default）
 - イベント: `PlayerJoinEvent`・`PlayerQuitEvent`（メッセージ変更）、`AsyncPlayerChatEvent`（キャンセル・書式・本文）、`PlayerCommandPreprocessEvent`、`BlockBreakEvent`・`BlockPlaceEvent`（キャンセル）。`@EventHandler` の priority / ignoreCancelled
 - スケジューラ: `runTask`/`runTaskLater`/`runTaskTimer`/`runTaskAsynchronously`、`BukkitRunnable`、タスクのキャンセル（同期タスクはゲーム Tick 上で実行）
-- `Player`: メッセージ、位置・テレポート、ゲームモード、体力、OP・権限、キック、コマンド実行、チャット、`getInventory().addItem`
-- `World`/`Block`: ブロックの取得・変更、時間。`Material`（26.1 の全ブロック・アイテム）、`ChatColor`、`Location`、`YamlConfiguration`
-- サンプル: `bukkit-api/example/HelloRime`（上記すべてを使用し、自動テストで 14 項目を確認済み）
+- イベント（追加）: `PlayerMoveEvent`・`PlayerInteractEvent`・`PlayerDropItemEvent`（キャンセル）、`PlayerToggleSneakEvent`、`PlayerRespawnEvent`（リスポーン地点変更）、`EntityDamageEvent`・`EntityDamageByEntityEvent`（ダメージ変更・キャンセル、`DamageCause`）、`EntityDeathEvent`、`PlayerDeathEvent`（死亡メッセージ）。リスナーがいるイベントだけを発火
+- `Player`: メッセージ、位置・テレポート、ゲームモード、体力、満腹度、経験値・レベル、タイトル、サウンド、しゃがみ状態、OP・権限、キック、コマンド実行、チャット
+- `PlayerInventory`/`Inventory`: スロットの取得・設定、防具、手持ち、`addItem`/`contains`/`clear`
+- `Entity`/`LivingEntity`/`Item`: 種類（`EntityType`）、位置、UUID、名前、体力の取得・設定、ダメージ、削除
+- `World`/`Block`: ブロックの取得・変更、時間、エンティティ一覧・召喚、アイテムを落とす、最も高いブロック、落雷、天候。`Material`（26.1 の全ブロック・アイテム）、`ChatColor`、`Location`、`YamlConfiguration`
+- サンプル: `bukkit-api/example/HelloRime`（上記を使用し、mineflayer での自動テストで確認済み）
 
-**制限（正直に）**: Bukkit API のごく一部です。エンティティ・インベントリ操作全般・ワールド生成・NMS・Paper/Spigot 固有 API は無く、使ったプラグインはその時点で `NoSuchMethodError` などになります（ログに出してサーバーは継続）。動作確認は RimeMC の API jar に対してコンパイルしたプラグインのみで、既存の公開プラグインでの互換性は未確認です。
+**制限（正直に）**: Bukkit API のごく一部です。メタデータ・ポーション・スコアボード API・ワールド生成・NMS・Paper/Spigot 固有 API は無く、使ったプラグインはその時点で `NoSuchMethodError` などになります（ログに出してサーバーは継続）。動作確認は RimeMC の API jar に対してコンパイルしたプラグインのみで、既存の公開プラグインでの互換性は未確認です。
 
 ## AirWorld（`.air`）
 

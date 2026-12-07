@@ -12,4 +12,9 @@ public interface Entity extends CommandSender {
     boolean teleport(Location location);
     UUID getUniqueId();
     int getEntityId();
+    EntityType getType();
+    void remove();
+    boolean isDead();
+    boolean isValid();
+    String getCustomName();
 }

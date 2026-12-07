@@ -36,6 +36,9 @@ use crate::net::crypt::{CryptStream, Profile};
 use crate::registry::{BlockRegistry, BlockState, PacketIds, Registries};
 use crate::ServerState;
 
+#[path = "bridge.rs"]
+mod bridge;
+
 // Bedrock packet ids
 const LOGIN: u32 = 0x01;
 const PLAY_STATUS: u32 = 0x02;
@@ -81,8 +84,6 @@ const COMPRESS_THRESHOLD: usize = 256;
 const EYE: f64 = 1.62;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Entities shown to Bedrock players (Java name = Bedrock identifier).
-const SHOWN_ENTITIES: &[&str] = &["zombie", "skeleton", "creeper", "spider", "cave_spider", "silverfish", "cow", "pig", "sheep", "chicken", "arrow"];
 
 #[derive(PartialEq, Eq, Debug, Clone, Copy)]
 enum Phase {
@@ -175,6 +176,7 @@ pub struct Session {
     seq: i32,
     /// blocks touched per action sequence: resent when the server acknowledges
     touched: Vec<(i32, [i32; 3])>,
+    br: bridge::Bridge,
 }
 
 impl Session {
@@ -210,6 +212,7 @@ impl Session {
             breaking: None,
             seq: 0,
             touched: Vec::new(),
+            br: Default::default(),
         }
     }
 
@@ -470,6 +473,9 @@ impl Session {
                 self.block_action(action, pos, face);
             }
             (Phase::Playing, INVENTORY_TRANSACTION) => self.transaction(&mut r)?,
+            (Phase::Playing, bridge::INTERACT) => self.on_interact(&mut r)?,
+            (Phase::Playing, bridge::CONTAINER_CLOSE) => self.on_container_close(&mut r)?,
+            (Phase::Playing, bridge::ITEM_STACK_REQUEST) => self.on_item_stack_request(&mut r)?,
             (Phase::Playing, RESPAWN) => {
                 let _pos = r.vec3()?;
                 let state = r.u8()?;
@@ -679,6 +685,7 @@ impl Session {
                 match action {
                     // click block: place / use
                     0 => {
+                        self.used_block(pos);
                         if (0..9).contains(&slot) {
                             let mut b = Vec::new();
                             b.i16(slot as i16);
@@ -884,6 +891,7 @@ impl Session {
         } else if pid == cb("game_event") {
             let ev = r.u8()?;
             let v = r.f32()?;
+            self.weather(ev, v);
             if ev == 3 {
                 self.gamemode = v as i32;
                 let mut w = W::new();
@@ -917,6 +925,8 @@ impl Session {
         } else if pid == cb("start_configuration") {
             // a RimeFleet node switch is not supported for Bedrock players
             self.disconnect("Server switch is not supported for Bedrock players yet.");
+        } else {
+            self.java_extra(pid, &mut r)?;
         }
         Ok(())
     }
@@ -1096,11 +1106,22 @@ impl Session {
             w.i32le(7); // device os (Windows)
             self.send(ADD_PLAYER, &w);
             self.tracked.insert(eid, Tracked { player: true, uuid });
-        } else if SHOWN_ENTITIES.contains(&name.as_str()) {
+        } else if name == "item" {
+            self.add_item_entity(eid, uuid, pos);
+        } else if let Some(b) = bridge::bedrock_entity(&name) {
             let mut w = W::new();
-            w.zz64(eid as i64).var(eid as u64).str(&format!("minecraft:{name}"));
+            w.zz64(eid as i64).var(eid as u64).str(&format!("minecraft:{b}"));
             w.vec3([pos[0] as f32, pos[1] as f32, pos[2] as f32]).vec3([0.0; 3]).f32(pitch).f32(yaw).f32(yaw).f32(yaw);
-            w.vu32(0).vu32(0).vu32(0).vu32(0).vu32(0).bool(false);
+            w.vu32(0);
+            match self.falling_variant(eid) {
+                Some(v) if name == "falling_block" => {
+                    w.vu32(1).vu32(2).vu32(2).u8(2).zz32(v as i32);
+                }
+                _ => {
+                    w.vu32(0);
+                }
+            }
+            w.vu32(0).vu32(0).vu32(0).bool(false);
             self.send(ADD_ENTITY, &w);
             self.tracked.insert(eid, Tracked { player: false, uuid });
         }
@@ -1197,8 +1218,9 @@ fn entity_identifiers() -> Vec<u8> {
     s(&mut o, "");
     o.u8(9);
     s(&mut o, "idlist");
-    o.u8(10).zz32(SHOWN_ENTITIES.len() as i32 + 1);
-    for (i, n) in SHOWN_ENTITIES.iter().chain(std::iter::once(&"player")).enumerate() {
+    let shown = bridge::shown_entities();
+    o.u8(10).zz32(shown.len() as i32);
+    for (i, n) in shown.iter().enumerate() {
         o.u8(8);
         s(&mut o, "bid");
         s(&mut o, "");
@@ -1349,6 +1371,7 @@ pub async fn run(st: Arc<ServerState>, sock: Arc<UdpSocket>, addr: SocketAddr, m
             },
             _ = tick.tick() => {
                 s.maybe_spawn();
+                s.sync_inventory();
                 if s.java_started && s.java.as_ref().is_some_and(|j| j.is_closed()) && !s.closed {
                     s.disconnect("Disconnected");
                 }

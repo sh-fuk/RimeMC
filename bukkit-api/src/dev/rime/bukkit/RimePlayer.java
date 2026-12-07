@@ -1,14 +1,13 @@
 package dev.rime.bukkit;
 
-import java.util.HashMap;
 import java.util.UUID;
 
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 
 final class RimePlayer implements Player {
@@ -49,20 +48,33 @@ final class RimePlayer implements Player {
     @Override public void chat(String msg) { Bridge.request(name, 4, msg, 0, 0, 0, 0, 0); }
     @Override public double getHealth() { return Bridge.health(name); }
     @Override public double getMaxHealth() { return 20.0; }
-    @Override public PlayerInventory getInventory() {
-        return new PlayerInventory() {
-            @Override public HashMap<Integer, ItemStack> addItem(ItemStack... items) {
-                HashMap<Integer, ItemStack> left = new HashMap<>();
-                for (int i = 0; i < items.length; i++) {
-                    ItemStack s = items[i];
-                    if (s == null) continue;
-                    if (!Bridge.giveItem(name, s.getType().name().toLowerCase(java.util.Locale.ROOT), s.getAmount())) left.put(i, s);
-                }
-                return left;
-            }
-        };
+    @Override public PlayerInventory getInventory() { return new RimeInventory(name); }
+    @Override public int getEntityId() { return Bridge.entityIdOf(name); }
+    @Override public EntityType getType() { return EntityType.PLAYER; }
+    @Override public void remove() {}
+    @Override public boolean isDead() { return getHealth() <= 0; }
+    @Override public boolean isValid() { return isOnline() && !isDead(); }
+    @Override public String getCustomName() { return null; }
+    @Override public void setHealth(double h) { Bridge.setHealth(name, h); }
+    @Override public void damage(double amount) { Bridge.dispatchConsole("damage " + name + " " + amount); }
+    @Override public int getFoodLevel() { return Bridge.food(name); }
+    @Override public void setFoodLevel(int f) { Bridge.setFood(name, f); }
+    @Override public int getLevel() { double[] x = Bridge.xp(name); return x == null ? 0 : (int) x[0]; }
+    @Override public void setLevel(int level) { Bridge.dispatchConsole("xp set " + name + " " + level + " levels"); }
+    @Override public float getExp() { double[] x = Bridge.xp(name); return x == null ? 0f : (float) x[1]; }
+    @Override public int getTotalExperience() { double[] x = Bridge.xp(name); return x == null ? 0 : (int) x[2]; }
+    @Override public void giveExp(int amount) { Bridge.dispatchConsole("xp add " + name + " " + amount + " points"); }
+    @Override public void sendTitle(String title, String subtitle) { sendTitle(title, subtitle, 10, 70, 20); }
+    @Override public void sendTitle(String title, String subtitle, int fadeIn, int stay, int fadeOut) {
+        Bridge.dispatchConsole("title " + name + " times " + fadeIn + " " + stay + " " + fadeOut);
+        if (subtitle != null) Bridge.dispatchConsole("title " + name + " subtitle " + Bridge.json(subtitle));
+        Bridge.dispatchConsole("title " + name + " title " + Bridge.json(title == null ? "" : title));
     }
-    @Override public int getEntityId() { return 0; }
+    @Override public void playSound(Location l, String sound, float volume, float pitch) {
+        Bridge.dispatchConsole("playsound " + sound + " master " + name + " " + l.getX() + " " + l.getY() + " " + l.getZ() + " " + volume + " " + pitch);
+    }
+    @Override public boolean isSneaking() { return Bridge.isSneaking(name); }
+
     @Override public boolean equals(Object o) { return o instanceof Player && ((Player) o).getUniqueId().equals(uuid); }
     @Override public int hashCode() { return uuid.hashCode(); }
     @Override public String toString() { return "RimePlayer{name=" + name + "}"; }
